@@ -1,6 +1,5 @@
 # Codex project configuration for homekit-mcp.
-# Shared instructions live in CLAUDE.md (AGENTS.md is a symlink to it) and
-# skills in .claude/skills (.agents/skills is a symlink). Edit the sources.
+# Edit AGENTS.md directly. The .agents/skills link targets .claude/skills.
 # This repository is PUBLIC (a fork): no secrets, team IDs, Apple IDs,
 # household names, IPs or accessory inventories belong in it.
 #

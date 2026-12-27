@@ -69,7 +69,7 @@ xcodebuild -project HomeKitSync.xcodeproj -scheme HomeKitSync \
   -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO build   # compile check
 ```
 
-Agent instructions for contributors: [CLAUDE.md](CLAUDE.md) (also `AGENTS.md`).
+See the [contributor and agent guide](AGENTS.md) for scope and verification.
 
 ## License
 

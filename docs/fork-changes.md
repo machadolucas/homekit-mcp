@@ -29,4 +29,4 @@ neither file is used at runtime.
 ## Merging upstream
 
 Upstream changes are unlikely to apply cleanly to `HTTPMCPServer.swift`. Port fixes by hand and
-keep the scope rules in `CLAUDE.md`.
+preserve the [scope rules](../AGENTS.md#scope-rules).
