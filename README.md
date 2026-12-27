@@ -69,6 +69,11 @@ xcodebuild -project HomeKitSync.xcodeproj -scheme HomeKitSync \
   -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGNING_ALLOWED=NO build   # compile check
 ```
 
+[CI](.github/workflows/ci.yml) runs SwiftLint, the Swift package tests and an
+unsigned Catalyst build on `macos-latest`. If GitHub cannot assign an Apple
+silicon runner, select `use_intel` when running CI manually to run the same
+checks on Intel macOS. Automatic runs keep the default runner.
+
 See the [contributor and agent guide](AGENTS.md) for scope and verification.
 
 ## License
