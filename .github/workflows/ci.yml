@@ -59,11 +59,12 @@ jobs:
       with:
         xcode-version: latest-stable
         
-    - name: Validate Xcode Project
+    - name: Build unsigned Mac Catalyst app
       run: |
-        xcodebuild -list
-        xcodebuild -project HomeKitSync.xcodeproj -scheme HomeKitSync -destination 'platform=macOS,variant=Mac Catalyst' -dry-run
-      continue-on-error: true  # HomeKit signing issues expected in CI
+        xcodebuild -list -project HomeKitSync.xcodeproj
+        xcodebuild -project HomeKitSync.xcodeproj -scheme HomeKitSync \
+          -configuration Debug -destination 'platform=macOS,variant=Mac Catalyst' \
+          CODE_SIGNING_ALLOWED=NO build
       
     - name: Check Project Structure
       run: |
