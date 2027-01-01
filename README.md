@@ -32,8 +32,11 @@ entitlement**, running in the logged-in user's session. A plain CLI or daemon ca
 | `rename_accessory` | Rename an accessory in Apple Home |
 | `rename_room` | Rename a room |
 | `add_room` | Create a room |
+| `list_services`, `rename_service` | Name the parts of an accessory, such as the lights and buttons of a wall switch |
+| `list_zones`, `add_zone`, `rename_zone` | Zones (groups of rooms) |
+| `add_room_to_zone`, `remove_room_from_zone` | Choose the rooms of a zone |
 
-Full reference: [docs/tools.md](docs/tools.md).
+Every write tool takes `dry_run`. Full reference: [docs/tools.md](docs/tools.md).
 
 ## Quick start
 

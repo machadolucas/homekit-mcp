@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closing the status window no longer quits the app.
 
 ### Added
+- Tools to list and rename services, and to list, add, rename and fill zones.
+- `dry_run` on every write tool.
 - `StatusBarPlugin` target: an AppKit bundle embedded in `Contents/PlugIns` that provides the
   menu-bar item, since Mac Catalyst cannot use `NSStatusItem`. Interface in `Shared/StatusBarBridge.swift`.
 

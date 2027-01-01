@@ -310,6 +310,7 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
         }
         let args = ToolArguments(arguments)
         do {
+            let dryRun = try args.bool("dry_run")
             switch name {
             case "list_homes":
                 completion(.success(listHomes()))
@@ -321,18 +322,36 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
             case "set_accessory_room":
                 let accessoryKey = try args.required("accessory")
                 let roomKey = try args.required("room")
-                try setAccessoryRoom(accessoryKey, roomKey, home: args.string("home"), completion: completion)
+                try setAccessoryRoom(accessoryKey, roomKey, home: args.string("home"),
+                                     dryRun: dryRun, completion: completion)
             case "rename_accessory":
                 let accessoryKey = try args.required("accessory")
                 let newName = try args.requiredName("new_name")
-                try renameAccessory(accessoryKey, to: newName, home: args.string("home"), completion: completion)
+                try renameAccessory(accessoryKey, to: newName, home: args.string("home"),
+                                    dryRun: dryRun, completion: completion)
             case "rename_room":
                 let roomKey = try args.required("room")
                 let newName = try args.requiredName("new_name")
-                try renameRoom(roomKey, to: newName, home: args.string("home"), completion: completion)
+                try renameRoom(roomKey, to: newName, home: args.string("home"),
+                               dryRun: dryRun, completion: completion)
             case "add_room":
                 let roomName = try args.requiredName("name")
-                try addRoom(named: roomName, home: args.string("home"), completion: completion)
+                try addRoom(named: roomName, home: args.string("home"), dryRun: dryRun, completion: completion)
+            case "list_services":
+                let found = try services(accessory: args.string("accessory"), home: args.string("home"))
+                completion(.success(found.map { describe($0.service, of: $0.accessory) }))
+            case "rename_service":
+                try renameService(args, dryRun: dryRun, completion: completion)
+            case "list_zones":
+                completion(.success(try homes(matching: args.string("home")).flatMap { home in
+                    home.zones.map { describe($0, in: home) }
+                }))
+            case "add_zone":
+                try addZone(args, dryRun: dryRun, completion: completion)
+            case "rename_zone":
+                try renameZone(args, dryRun: dryRun, completion: completion)
+            case "add_room_to_zone", "remove_room_from_zone":
+                try changeZone(args, add: name == "add_room_to_zone", dryRun: dryRun, completion: completion)
             default:
                 completion(.failure("Unknown tool: \(name)"))
             }
@@ -386,7 +405,7 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
         return result
     }
 
-    private func setAccessoryRoom(_ accessoryKey: String, _ roomKey: String, home homeKey: String?,
+    private func setAccessoryRoom(_ accessoryKey: String, _ roomKey: String, home homeKey: String?, dryRun: Bool,
                                   completion: @escaping (ToolOutcome) -> Void) throws {
         let (home, accessory) = try resolveAccessory(accessoryKey, home: homeKey)
         let room = try resolveRoom(roomKey, in: home)
@@ -395,14 +414,14 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
             completion(.success(["changed": false, "accessory": accessory.name, "room": room.name]))
             return
         }
-        log("WRITE set_accessory_room \(accessory.name) [\(accessory.uniqueIdentifier)]: \(from) -> \(room.name)")
-        perform({ done in home.assignAccessory(accessory, to: room, completionHandler: done) },
+        perform("set_accessory_room \(accessory.name) [\(accessory.uniqueIdentifier)]: \(from) -> \(room.name)",
+                dryRun: dryRun, { done in home.assignAccessory(accessory, to: room, completionHandler: done) },
                 completion: completion) {
             ["changed": true, "accessory": accessory.name, "from": from, "to": room.name]
         }
     }
 
-    private func renameAccessory(_ accessoryKey: String, to newName: String, home homeKey: String?,
+    private func renameAccessory(_ accessoryKey: String, to newName: String, home homeKey: String?, dryRun: Bool,
                                  completion: @escaping (ToolOutcome) -> Void) throws {
         let (_, accessory) = try resolveAccessory(accessoryKey, home: homeKey)
         let old = accessory.name
@@ -410,13 +429,13 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
             completion(.success(["changed": false, "accessory": old]))
             return
         }
-        log("WRITE rename_accessory [\(accessory.uniqueIdentifier)]: \(old) -> \(newName)")
-        perform({ done in accessory.updateName(newName, completionHandler: done) }, completion: completion) {
+        perform("rename_accessory [\(accessory.uniqueIdentifier)]: \(old) -> \(newName)", dryRun: dryRun,
+                { done in accessory.updateName(newName, completionHandler: done) }, completion: completion) {
             ["changed": true, "from": old, "to": newName, "uuid": accessory.uniqueIdentifier.uuidString]
         }
     }
 
-    private func renameRoom(_ roomKey: String, to newName: String, home homeKey: String?,
+    private func renameRoom(_ roomKey: String, to newName: String, home homeKey: String?, dryRun: Bool,
                             completion: @escaping (ToolOutcome) -> Void) throws {
         let home = try singleHome(homeKey)
         let room = try resolveRoom(roomKey, in: home)
@@ -425,22 +444,21 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
             completion(.success(["changed": false, "room": old]))
             return
         }
-        log("WRITE rename_room [\(room.uniqueIdentifier)]: \(old) -> \(newName)")
-        perform({ done in room.updateName(newName, completionHandler: done) }, completion: completion) {
+        perform("rename_room [\(room.uniqueIdentifier)]: \(old) -> \(newName)", dryRun: dryRun,
+                { done in room.updateName(newName, completionHandler: done) }, completion: completion) {
             ["changed": true, "from": old, "to": newName, "uuid": room.uniqueIdentifier.uuidString]
         }
     }
 
-    private func addRoom(named name: String, home homeKey: String?,
+    private func addRoom(named name: String, home homeKey: String?, dryRun: Bool,
                          completion: @escaping (ToolOutcome) -> Void) throws {
         let home = try singleHome(homeKey)
         if let existing = home.rooms.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             completion(.success(["changed": false, "room": existing.name, "uuid": existing.uniqueIdentifier.uuidString]))
             return
         }
-        log("WRITE add_room \(name) in \(home.name)")
         var created: HMRoom?
-        perform({ done in
+        perform("add_room \(name) in \(home.name)", dryRun: dryRun, { done in
             home.addRoom(withName: name) { room, error in
                 created = room
                 done(error)
@@ -450,10 +468,94 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
         }
     }
 
+    private func renameService(_ args: ToolArguments, dryRun: Bool,
+                               completion: @escaping (ToolOutcome) -> Void) throws {
+        let serviceKey = try args.required("service")
+        let newName = try args.requiredName("new_name")
+        let found = try services(accessory: args.string("accessory"), home: args.string("home")).filter {
+            matches($0.service.uniqueIdentifier, $0.service.name, key: serviceKey)
+        }
+        let (accessory, service) = try unique(found, kind: "service", key: serviceKey) {
+            "\($0.service.name) [\($0.service.uniqueIdentifier.uuidString)] of \($0.accessory.name)"
+        }
+        let old = service.name
+        if old == newName {
+            completion(.success(["changed": false, "service": old]))
+            return
+        }
+        perform("rename_service \(accessory.name) [\(service.uniqueIdentifier)]: \(old) -> \(newName)",
+                dryRun: dryRun, { done in service.updateName(newName, completionHandler: done) },
+                completion: completion) {
+            ["changed": true, "accessory": accessory.name, "from": old, "to": newName,
+             "uuid": service.uniqueIdentifier.uuidString]
+        }
+    }
+
+    private func addZone(_ args: ToolArguments, dryRun: Bool, completion: @escaping (ToolOutcome) -> Void) throws {
+        let name = try args.requiredName("name")
+        let home = try singleHome(args.string("home"))
+        if let existing = home.zones.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            completion(.success(["changed": false, "zone": existing.name,
+                                 "uuid": existing.uniqueIdentifier.uuidString]))
+            return
+        }
+        var created: HMZone?
+        perform("add_zone \(name) in \(home.name)", dryRun: dryRun, { done in
+            home.addZone(withName: name) { zone, error in
+                created = zone
+                done(error)
+            }
+        }, completion: completion) {
+            ["changed": true, "zone": name, "uuid": created?.uniqueIdentifier.uuidString ?? ""]
+        }
+    }
+
+    private func renameZone(_ args: ToolArguments, dryRun: Bool, completion: @escaping (ToolOutcome) -> Void) throws {
+        let newName = try args.requiredName("new_name")
+        let zone = try resolveZone(try args.required("zone"), in: try singleHome(args.string("home")))
+        let old = zone.name
+        if old == newName {
+            completion(.success(["changed": false, "zone": old]))
+            return
+        }
+        perform("rename_zone [\(zone.uniqueIdentifier)]: \(old) -> \(newName)", dryRun: dryRun,
+                { done in zone.updateName(newName, completionHandler: done) }, completion: completion) {
+            ["changed": true, "from": old, "to": newName, "uuid": zone.uniqueIdentifier.uuidString]
+        }
+    }
+
+    private func changeZone(_ args: ToolArguments, add: Bool, dryRun: Bool,
+                            completion: @escaping (ToolOutcome) -> Void) throws {
+        let home = try singleHome(args.string("home"))
+        let zone = try resolveZone(try args.required("zone"), in: home)
+        let room = try resolveRoom(try args.required("room"), in: home)
+        if zone.rooms.contains(where: { $0.uniqueIdentifier == room.uniqueIdentifier }) == add {
+            completion(.success(["changed": false, "room": room.name, "zone": zone.name]))
+            return
+        }
+        let tool = add ? "add_room_to_zone" : "remove_room_from_zone"
+        perform("\(tool) \(room.name): \(zone.name)", dryRun: dryRun, { done in
+            if add {
+                zone.addRoom(room, completionHandler: done)
+            } else {
+                zone.removeRoom(room, completionHandler: done)
+            }
+        }, completion: completion) {
+            ["changed": true, "room": room.name, "zone": zone.name]
+        }
+    }
+
     /// Runs a HomeKit write and reports it once, with a timeout so a wedged daemon cannot hang the client.
-    private func perform(_ operation: (@escaping (Error?) -> Void) -> Void,
+    /// A dry run reports the same result with `changed: false` and writes nothing.
+    private func perform(_ description: String, dryRun: Bool,
+                         _ operation: (@escaping (Error?) -> Void) -> Void,
                          completion: @escaping (ToolOutcome) -> Void,
-                         success: @escaping () -> Any) {
+                         success: @escaping () -> [String: Any]) {
+        if dryRun {
+            completion(.success(success().merging(["changed": false, "dry_run": true]) { $1 }))
+            return
+        }
+        log("WRITE \(description)")
         var finished = false
         let finish: (ToolOutcome) -> Void = { outcome in
             DispatchQueue.main.async {
@@ -524,6 +626,25 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
         }
     }
 
+    private func resolveZone(_ key: String, in home: HMHome) throws -> HMZone {
+        let found = home.zones.filter { matches($0.uniqueIdentifier, $0.name, key: key) }
+        return try unique(found, kind: "zone", key: key) { $0.name }
+    }
+
+    private func matches(_ uuid: UUID, _ name: String, key: String) -> Bool {
+        uuid.uuidString.caseInsensitiveCompare(key) == .orderedSame || name.caseInsensitiveCompare(key) == .orderedSame
+    }
+
+    /// The services a person sees in the Home app, such as the lights and buttons of a wall switch.
+    private func services(accessory accessoryKey: String?, home homeKey: String?)
+        throws -> [(accessory: HMAccessory, service: HMService)] {
+        let accessories = try accessoryKey.map { [try resolveAccessory($0, home: homeKey).1] }
+            ?? homes(matching: homeKey).flatMap(\.accessories)
+        return accessories.flatMap { accessory in
+            accessory.services.filter(\.isUserInteractive).map { (accessory, $0) }
+        }
+    }
+
     private func unique<T>(_ matches: [T], kind: String, key: String, label: (T) -> String) throws -> T {
         if matches.count == 1, let match = matches.first { return match }
         if matches.isEmpty {
@@ -535,6 +656,26 @@ class HTTPMCPServer: NSObject, HMHomeManagerDelegate {
     }
 
     // MARK: - Description helpers
+
+    private func describe(_ service: HMService, of accessory: HMAccessory) -> [String: Any] {
+        [
+            "home": accessory.home?.name ?? "(none)",
+            "accessory": accessory.name,
+            "room": accessory.room?.name ?? "(none)",
+            "name": service.name,
+            "uuid": service.uniqueIdentifier.uuidString,
+            "type": service.localizedDescription
+        ]
+    }
+
+    private func describe(_ zone: HMZone, in home: HMHome) -> [String: Any] {
+        [
+            "home": home.name,
+            "name": zone.name,
+            "uuid": zone.uniqueIdentifier.uuidString,
+            "rooms": zone.rooms.map(\.name)
+        ]
+    }
 
     private func describe(_ accessory: HMAccessory, in home: HMHome, serial: String?) -> [String: Any] {
         [
@@ -660,6 +801,12 @@ struct ToolArguments {
         return value
     }
 
+    func bool(_ key: String) throws -> Bool {
+        guard let value = values[key] else { return false }
+        guard let flag = value as? Bool else { throw ToolError("`\(key)` must be true or false") }
+        return flag
+    }
+
     func requiredName(_ key: String) throws -> String {
         let value = try required(key)
         guard value.count <= 64 else { throw ToolError("`\(key)` is longer than 64 characters") }
@@ -731,6 +878,18 @@ enum ToolCatalog {
         "description": "Home name or UUID. Optional when only one home exists."
     ]
 
+    private static let dryRunProperty: [String: Any] = [
+        "type": "boolean",
+        "description": "Resolve the target and report what would change, without changing it."
+    ]
+
+    private static let zoneRoomSchema = schema([
+        "room": ["type": "string", "description": "Exact room name or UUID."],
+        "zone": ["type": "string", "description": "Exact zone name or UUID."],
+        "home": homeProperty,
+        "dry_run": dryRunProperty
+    ], required: ["room", "zone"])
+
     private static let readOnly: [String: Any] = ["readOnlyHint": true, "openWorldHint": false]
     private static let idempotentWrite: [String: Any] = [
         "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false
@@ -772,7 +931,8 @@ enum ToolCatalog {
             "inputSchema": schema([
                 "accessory": ["type": "string", "description": "Accessory UUID, serial_number or exact name."],
                 "room": ["type": "string", "description": "Exact room name or UUID."],
-                "home": homeProperty
+                "home": homeProperty,
+                "dry_run": dryRunProperty
             ], required: ["accessory", "room"]),
             "annotations": idempotentWrite
         ],
@@ -784,7 +944,8 @@ enum ToolCatalog {
             "inputSchema": schema([
                 "accessory": ["type": "string", "description": "Accessory UUID, serial_number or exact name."],
                 "new_name": ["type": "string", "description": "New name, at most 64 characters."],
-                "home": homeProperty
+                "home": homeProperty,
+                "dry_run": dryRunProperty
             ], required: ["accessory", "new_name"]),
             "annotations": idempotentWrite
         ],
@@ -795,7 +956,8 @@ enum ToolCatalog {
             "inputSchema": schema([
                 "room": ["type": "string", "description": "Exact room name or UUID."],
                 "new_name": ["type": "string", "description": "New name, at most 64 characters."],
-                "home": homeProperty
+                "home": homeProperty,
+                "dry_run": dryRunProperty
             ], required: ["room", "new_name"]),
             "annotations": idempotentWrite
         ],
@@ -805,8 +967,78 @@ enum ToolCatalog {
             "description": "Create a room in Apple Home. Returns the existing room if one with that name exists.",
             "inputSchema": schema([
                 "name": ["type": "string", "description": "Room name, at most 64 characters."],
-                "home": homeProperty
+                "home": homeProperty,
+                "dry_run": dryRunProperty
             ], required: ["name"]),
+            "annotations": idempotentWrite
+        ],
+        [
+            "name": "list_services",
+            "title": "List services",
+            "description": "List the named parts of accessories, such as the lights and buttons of a wall switch, "
+                + "with type and UUID. Optional filter: one accessory.",
+            "inputSchema": schema([
+                "accessory": ["type": "string", "description": "Accessory UUID, serial_number or exact name."],
+                "home": homeProperty
+            ]),
+            "annotations": readOnly
+        ],
+        [
+            "name": "rename_service",
+            "title": "Rename service",
+            "description": "Rename one service of an accessory in Apple Home. `service` must exactly match a UUID or "
+                + "name; ambiguous matches are refused.",
+            "inputSchema": schema([
+                "service": ["type": "string", "description": "Service UUID or exact name."],
+                "new_name": ["type": "string", "description": "New name, at most 64 characters."],
+                "accessory": ["type": "string", "description": "Its accessory: UUID, serial_number or exact name."],
+                "home": homeProperty,
+                "dry_run": dryRunProperty
+            ], required: ["service", "new_name"]),
+            "annotations": idempotentWrite
+        ],
+        [
+            "name": "list_zones",
+            "title": "List zones",
+            "description": "List zones (groups of rooms, such as a floor) with UUIDs and room names.",
+            "inputSchema": schema(["home": homeProperty]),
+            "annotations": readOnly
+        ],
+        [
+            "name": "add_zone",
+            "title": "Add zone",
+            "description": "Create a zone in Apple Home. Returns the existing zone if one with that name exists.",
+            "inputSchema": schema([
+                "name": ["type": "string", "description": "Zone name, at most 64 characters."],
+                "home": homeProperty,
+                "dry_run": dryRunProperty
+            ], required: ["name"]),
+            "annotations": idempotentWrite
+        ],
+        [
+            "name": "rename_zone",
+            "title": "Rename zone",
+            "description": "Rename a zone in Apple Home. `zone` must exactly match a zone name or UUID.",
+            "inputSchema": schema([
+                "zone": ["type": "string", "description": "Exact zone name or UUID."],
+                "new_name": ["type": "string", "description": "New name, at most 64 characters."],
+                "home": homeProperty,
+                "dry_run": dryRunProperty
+            ], required: ["zone", "new_name"]),
+            "annotations": idempotentWrite
+        ],
+        [
+            "name": "add_room_to_zone",
+            "title": "Add room to zone",
+            "description": "Put a room in a zone. A room can be in several zones.",
+            "inputSchema": zoneRoomSchema,
+            "annotations": idempotentWrite
+        ],
+        [
+            "name": "remove_room_from_zone",
+            "title": "Remove room from zone",
+            "description": "Take a room out of a zone. The room and its accessories stay as they are.",
+            "inputSchema": zoneRoomSchema,
             "annotations": idempotentWrite
         ]
     ]

@@ -16,10 +16,12 @@ denied), every tool fails with a message that includes the authorization state.
 - `accessory`: exact UUID, exact `serial_number`, or exact full name (case-insensitive), across
   the selected homes. More than one match is refused, and the error lists the candidates with
   their UUIDs.
+- `zone`, `service`: exact name or UUID, case-insensitive. Pass `accessory` to narrow down a service.
 - Names (`new_name`, `name`): trimmed, 1–64 characters.
 
 Writes are idempotent: if the target state already holds, the tool returns `changed: false`
-without calling HomeKit.
+without calling HomeKit. With `dry_run: true` the result has `changed: false` and `dry_run: true`,
+and nothing is written.
 
 ## Tools
 
@@ -28,10 +30,16 @@ without calling HomeKit.
 | `list_homes` | — | `[{name, uuid, rooms, accessories}]` |
 | `list_rooms` | `home?` | `[{home, name, uuid, default_room, accessories}]` |
 | `list_accessories` | `home?`, `room?`, `query?` | `[{home, name, uuid, room, category, manufacturer, model, serial_number, firmware, reachable, bridged}]`. `query` is a case-insensitive substring over name, serial_number and room |
-| `set_accessory_room` | `accessory`, `room`, `home?` | `{changed, accessory, from, to}` |
-| `rename_accessory` | `accessory`, `new_name`, `home?` | `{changed, from, to, uuid}`. Changes the Apple Home name only |
-| `rename_room` | `room`, `new_name`, `home?` | `{changed, from, to, uuid}` |
-| `add_room` | `name`, `home?` | `{changed, room, uuid}`. Returns the existing room if the name already exists |
+| `set_accessory_room` | `accessory`, `room`, `home?`, `dry_run?` | `{changed, accessory, from, to}` |
+| `rename_accessory` | `accessory`, `new_name`, `home?`, `dry_run?` | `{changed, from, to, uuid}`. Changes the Apple Home name only |
+| `rename_room` | `room`, `new_name`, `home?`, `dry_run?` | `{changed, from, to, uuid}` |
+| `add_room` | `name`, `home?`, `dry_run?` | `{changed, room, uuid}`. Returns the existing room if the name already exists |
+| `list_services` | `accessory?`, `home?` | `[{home, accessory, room, name, uuid, type}]` |
+| `rename_service` | `service`, `new_name`, `accessory?`, `home?`, `dry_run?` | `{changed, accessory, from, to, uuid}` |
+| `list_zones` | `home?` | `[{home, name, uuid, rooms}]` |
+| `add_zone` | `name`, `home?`, `dry_run?` | `{changed, zone, uuid}`. Returns the existing zone if the name already exists |
+| `rename_zone` | `zone`, `new_name`, `home?`, `dry_run?` | `{changed, from, to, uuid}` |
+| `add_room_to_zone`, `remove_room_from_zone` | `room`, `zone`, `home?`, `dry_run?` | `{changed, room, zone}` |
 
 ## Home Assistant bridged accessories
 
